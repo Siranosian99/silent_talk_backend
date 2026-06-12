@@ -1,87 +1,41 @@
-const functions = require("firebase-functions");
+const { onDocumentCreated } = require("firebase-functions/v2/firestore");
 const admin = require("firebase-admin");
 
 admin.initializeApp();
 
-exports.sendChatNotification = functions.firestore
-  .document("chats/{chatId}/messages/{messageId}")
-  .onCreate(async (snap, context) => {
-    try {
-      const data = snap.data();
+exports.sendChatNotification = onDocumentCreated(
+  "chats/{chatId}/messages/{messageId}",
+  async (event) => {
 
-      if (!data) {
-        console.log("Mesaj verisi bulunamadı.");
-        return null;
+    console.log("🔥 TRIGGER WORKING");
+
+    const data = event.data.data();
+    if (!data) return;
+
+    const { senderId, receiverId, message } = data;
+
+    const receiverDoc = await admin.firestore()
+      .collection("users")
+      .doc(receiverId)
+      .get();
+
+    const token = receiverDoc.data()?.token;
+
+    if (!token) return;
+
+    await admin.messaging().send({
+      token,
+      notification: {
+        title: "New Message",
+        body: message,
+      },
+      data: {
+        senderId,
+        receiverId
       }
+    });
 
-      const senderId = data.senderId;
-      const receiverId = data.receiverId;
-      const message = data.message || "";
+    return;
+  }
+);
 
-      console.log("Yeni mesaj:", data);
-
-      // Kendine notification gönderme
-      if (senderId === receiverId) {
-        return null;
-      }
-
-      // Receiver bilgisini al
-      const userDoc = await admin
-        .firestore()
-        .collection("users")
-        .doc(receiverId)
-        .get();
-
-      if (!userDoc.exists) {
-        console.log("Receiver bulunamadı:", receiverId);
-        return null;
-      }
-
-      const userData = userDoc.data();
-      const token = userData?.token;
-
-      if (!token) {
-        console.log("FCM token bulunamadı:", receiverId);
-        return null;
-      }
-
-      // İstersen sender adını da çekebilirsin
-      const senderDoc = await admin
-        .firestore()
-        .collection("users")
-        .doc(senderId)
-        .get();
-
-      const senderName = senderDoc.exists
-        ? senderDoc.data()?.userName || "Yeni Mesaj"
-        : "Yeni Mesaj";
-
-      const payload = {
-        token: token,
-        notification: {
-          title: senderName,
-          body: message,
-        },
-        data: {
-          route: "chat",
-          senderId: senderId,
-          receiverId: receiverId,
-        },
-        android: {
-          priority: "high",
-          notification: {
-            channelId: "channel_id",
-          },
-        },
-      };
-
-      const response = await admin.messaging().send(payload);
-
-      console.log("Notification gönderildi:", response);
-
-      return null;
-    } catch (error) {
-      console.error("Notification hatası:", error);
-      return null;
-    }
-  });
